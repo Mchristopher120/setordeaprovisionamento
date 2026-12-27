@@ -82,7 +82,7 @@ def _num(v, parse):
     if v is None or _texto(v) == "":
         return None
     if isinstance(v, (int, float)):
-        return float(v)
+        return parse(v)
     s = _texto(v)
     if not re.search(r"\d", s):
         return None
@@ -196,8 +196,8 @@ def ler_planilha(conteudo, parse_num):
             prazo = None
             if prazo_txt:
                 n = _num(prazo_txt, parse_num)
-                if n is None or n < 0 or not float(n).is_integer():
-                    err("Pedidos", ln, f"pedido {num_ped}: prazo deve ser um número inteiro de dias")
+                if n is None or not 0 <= n <= 3650 or not float(n).is_integer():
+                    err("Pedidos", ln, f"pedido {num_ped}: prazo deve ser um número inteiro de dias (até 3650)")
                 else:
                     prazo = int(n)
             p = {"numero": num_ped, "data": data, "prazo": prazo, "obs": _texto(r.get("Observação")),

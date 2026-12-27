@@ -39,7 +39,7 @@ Após 5 senhas erradas em 15 minutos, o acesso daquele endereço fica bloqueado 
 8. **Sugestão de pedido**: ao fazer um pedido, o sistema oferece repetir o último ou usar a média dos últimos, sempre limitado ao saldo.
 9. **Relatórios em PDF** (menu do usuário): *Situação dos empenhos* (por fornecedor, com resumo dos itens e barra de liquidado/pago), *Semanal* e *Mensal*.
 10. **Pontualidade do fornecedor**: nota de 0 a 10 (% de pedidos entregues no prazo) e prazo médio real de entrega.
-11. **Backup** (menu do usuário): baixa um arquivo com tudo e permite restaurar (digitando `RESTAURAR`).
+11. **Backup** (menu do usuário): baixa um arquivo com tudo e permite restaurar (digitando `RESTAURAR`). O histórico de alterações vai no arquivo, mas não é restaurado: o que está no sistema é mantido.
 
 ## Enviar o pedido direto pelo sistema (opcional)
 Com as variáveis abaixo, o botão **Enviar agora pelo sistema** manda o e-mail com o PDF do pedido anexado. Sem elas, continuam valendo as opções Gmail / Outlook / copiar.
@@ -71,7 +71,7 @@ O passe de entrada é assinado com essa chave, vale 60 segundos e só pode ser u
 - **Status do pedido**: `Aguardando` → `Parcial` → `Recebido`. **Encerrado** é o pedido fechado manualmente: o que faltava volta ao saldo a pedir.
 - **Atrasado** = pedido aguardando ou parcial com a data de entrega (data + prazo) vencida.
 - O recebimento aceita só os itens do pedido e até o que falta chegar.
-- **Exclusões vão para a lixeira**, com tudo o que saiu junto. NF paga não pode ser corrigida nem excluída (nem o item ou pedido dela, nem o valor unitário do item alterado) até desfazer o pagamento.
+- **Exclusões vão para a lixeira**, com tudo o que saiu junto. NF paga não pode ser corrigida nem excluída (nem o item, pedido ou empenho dela, nem o valor unitário do item alterado) até desfazer o pagamento.
 
 ## Banco de dados
 - **Local (desenvolvimento)**: SQLite em `aprov.db`, usado automaticamente quando `DATABASE_URL` **não** está definida.

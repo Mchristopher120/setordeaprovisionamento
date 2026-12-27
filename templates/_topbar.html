@@ -44,7 +44,9 @@
             </button>
             {% if auth_ativa %}
             <div class="dropdown-sep" role="separator"></div>
-            <a href="/logout" class="dropdown-item" role="menuitem">{{ ico('logout') }}Sair</a>
+            <form method="post" action="/logout" role="none">
+                <button type="submit" class="dropdown-item" role="menuitem">{{ ico('logout') }}Sair</button>
+            </form>
             {% endif %}
         </div>
     </div>
@@ -120,7 +122,7 @@
                 <div class="rel-op-linha">
                     <span class="envio-op-ico">{{ ico('restore') }}</span>
                     <div class="rel-txt"><strong>Restaurar de um backup</strong>
-                        <span class="muted small">Substitui <strong>tudo</strong> o que está no sistema pelo conteúdo do arquivo. Use só para recuperar dados perdidos.</span>
+                        <span class="muted small">Substitui <strong>todos os dados</strong> do sistema pelo conteúdo do arquivo. O histórico de alterações é mantido. Use só para recuperar dados perdidos.</span>
                     </div>
                     <label class="btn btn-secondary btn-sm" for="bkArquivo">{{ ico('file-upload') }} Escolher arquivo</label>
                     <input type="file" id="bkArquivo" accept=".json,application/json" hidden>
