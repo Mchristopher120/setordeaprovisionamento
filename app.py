@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import io
 import json
+import math
 import os
 import re
 import secrets
@@ -9,7 +10,7 @@ import sys
 import time
 from datetime import date, datetime, timedelta
 from functools import wraps
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from resumo_itens import resumo_de_itens
 
@@ -319,8 +320,68 @@ def close_db(exc):
         db.close()
 
 
+@app.after_request
+def cabecalhos_de_protecao(resp):
+    """Cabeçalhos de segurança em todas as respostas.
+    'unsafe-inline' é necessário enquanto as telas usarem onclick="..." no HTML."""
+    destino = urlsplit(url_estoque())
+    estoque = f" {destino.scheme}://{destino.netloc}" if destino.netloc else ""
+    resp.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+        f"form-action 'self'{estoque}"
+    )
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "same-origin"
+    if request.endpoint not in ("static", "favicon"):
+        resp.headers["Cache-Control"] = "no-store"  # dados do setor não ficam no computador
+    return resp
+
+
 def agora():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+class ValorInvalido(ValueError):
+    """Número que não pode ser gravado (infinito, NaN ou grande demais)."""
+
+
+VALOR_MAXIMO = 1e12
+PRAZO_MAXIMO = 3650  # dias
+
+
+@app.errorhandler(ValorInvalido)
+def erro_valor_invalido(e):
+    return erro(str(e))
+
+
+def _numero_ok(n):
+    if not math.isfinite(n) or abs(n) > VALOR_MAXIMO:
+        raise ValorInvalido("Quantidade ou valor inválido: use um número comum, de até 1 trilhão")
+    return n
+
+
+def ler_prazo(v):
+    """Prazo em dias (inteiro) ou None quando não informado."""
+    s = str(v or "").strip()
+    if not re.fullmatch(r"[0-9]+", s):
+        return None
+    if len(s) > 9 or int(s) > PRAZO_MAXIMO:
+        raise ValorInvalido(f"Prazo inválido: o máximo é {PRAZO_MAXIMO} dias")
+    return int(s)
+
+
+def json_sem_infinito(texto):
+    """json.loads que recusa NaN e Infinity (o navegador não consegue ler esses valores)."""
+    def recusar(_):
+        raise ValorInvalido("O arquivo tem números inválidos")
+
+    def real(s):
+        n = float(s)
+        return n if math.isfinite(n) else recusar(s)
+
+    return json.loads(texto, parse_constant=recusar, parse_float=real)
 
 
 def parse_money(v):
@@ -328,7 +389,10 @@ def parse_money(v):
     if v is None:
         return 0.0
     if isinstance(v, (int, float)):
-        return float(v)
+        try:
+            return _numero_ok(float(v))
+        except OverflowError:
+            return _numero_ok(math.inf)
     s = str(v).strip()
     if s == "":
         return 0.0
@@ -341,9 +405,10 @@ def parse_money(v):
         if not (s.count(".") == 1 and re.search(r"\.\d{1,2}$", s)):
             s = s.replace(".", "")
     try:
-        return float(s)
+        n = float(s)
     except ValueError:
         return 0.0
+    return _numero_ok(n)
 
 
 def nome_item(item):
@@ -362,9 +427,10 @@ def fmt_brl(v):
 
 def parse_data(s):
     try:
-        return datetime.strptime((s or "")[:10], "%Y-%m-%d").date()
+        d = datetime.strptime((s or "")[:10], "%Y-%m-%d").date()
     except ValueError:
         return None
+    return d if 1900 <= d.year <= 2200 else None  # ano absurdo estouraria a soma do prazo
 
 
 def data_br(s):
@@ -426,6 +492,15 @@ def _ip():
     return (request.headers.get("X-Forwarded-For") or request.remote_addr or "?").split(",")[0].strip()
 
 
+def destino_interno(destino):
+    """Só aceita caminho deste sistema. Barra '//site', '/\\site' e caracteres de controle
+    (o navegador ignora TAB e quebra de linha: '/<TAB>/site' vira '//site')."""
+    destino = destino or "/"
+    if re.fullmatch(r"/(?!/)[^\x00-\x1f\x7f\\]*", destino):
+        return destino
+    return "/"
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if not auth_ativa():
@@ -459,10 +534,7 @@ def login():
             db.execute("DELETE FROM login_falhas WHERE ip = ?", (_ip(),))
             registrar(db, "LOGIN", "sessao", None, None, f"{nome} entrou no sistema")
             db.commit()
-            destino = request.args.get("next") or "/"
-            if not destino.startswith("/") or destino.startswith("//"):
-                destino = "/"
-            return redirect(destino)
+            return redirect(destino_interno(request.args.get("next")))
     return render_template("login.html", erro=erro_msg, nome=nome)
 
 
@@ -513,10 +585,14 @@ def entrar_por_passe():
     return redirect("/")
 
 
-@app.route("/logout")
+@app.route("/logout", methods=["GET", "POST"])
 def logout():
+    # Só o botão "Sair" (POST) encerra a sessão. Um link ou imagem de outro site faz GET,
+    # e um formulário de outro site chega sem o cookie: nos dois casos nada é encerrado.
+    if request.method != "POST" or not session.get("ok"):
+        return redirect("/")
     session.clear()
-    return redirect(url_for("login") if auth_ativa() else "/")
+    return redirect(url_for("login"))
 
 
 # ============================================================================
@@ -967,6 +1043,8 @@ def api_excluir_empenho(eid):
     empenho = db.execute("SELECT * FROM empenhos WHERE id = ?", (eid,)).fetchone()
     if not empenho:
         return erro("Empenho não encontrado", 404)
+    if _tem_nf_paga(db, "empenho_id", eid):
+        return erro("Este empenho tem NF marcada como paga. Desmarque o pagamento da NF antes de excluir o empenho.")
     desc = f"Empenho {empenho['ne']} ({empenho['nome_credor']}) com itens, pedidos, NFs e pagamentos"
     mandar_para_lixeira(db, "empenho", desc, eid, snapshot(db, empenho_id=eid))
     db.execute("DELETE FROM empenhos WHERE id = ?", (eid,))
@@ -1032,6 +1110,8 @@ def api_criar_item():
         return erro("Empenho não encontrado", 404)
     qtde = parse_money(data.get("qtde_empenhada"))
     vu = parse_money(data.get("valor_unitario"))
+    if qtde < 0 or vu < 0:
+        return erro("Quantidade e valor não podem ser negativos")
     iid = _inserir_item(db, eid, (data.get("numero_item") or "").strip(), descricao, (data.get("und") or "").strip(), qtde, vu)
     registrar(db, "CRIAR", "item", iid, eid, f"Item {descricao} incluído")
     db.commit()
@@ -1188,8 +1268,7 @@ def api_criar_pedido():
         return erro(msg)
     if not validos:
         return erro("Informe pelo menos um item com quantidade pedida")
-    prazo = data.get("prazo_dias")
-    prazo = int(prazo) if str(prazo or "").strip().isdigit() else None
+    prazo = ler_prazo(data.get("prazo_dias"))
     cur = db.execute(
         "INSERT INTO pedidos (empenho_id, numero_pedido, data_pedido, observacoes, criado_em, prazo_dias, encerrado)"
         " VALUES (?,?,?,?,?,?,0)",
@@ -1220,8 +1299,7 @@ def api_editar_pedido(pid):
         return erro(msg)
     if not validos or not any(q > 0 for _, q in validos):
         return erro("O pedido precisa ter ao menos um item")
-    prazo = data.get("prazo_dias")
-    prazo = int(prazo) if str(prazo or "").strip().isdigit() else None
+    prazo = ler_prazo(data.get("prazo_dias"))
     db.execute(
         "UPDATE pedidos SET numero_pedido=?, data_pedido=?, observacoes=?, prazo_dias=? WHERE id=?",
         (numero, (data.get("data_pedido") or pedido["data_pedido"] or "")[:10],
@@ -1293,8 +1371,8 @@ def _grupos_nf(recs, por_pedido=False):
 
 
 def _tem_nf_paga(db, coluna, valor):
-    """Há alguma linha de NF paga para este item/pedido? (coluna é fixa no código)"""
-    assert coluna in ("item_id", "pedido_id")
+    """Há alguma linha de NF paga para este item/pedido/empenho? (coluna é fixa no código)"""
+    assert coluna in ("item_id", "pedido_id", "empenho_id")
     return db.execute(
         f"SELECT 1 as x FROM recebimentos WHERE {coluna} = ? AND pago_em IS NOT NULL LIMIT 1", (valor,)
     ).fetchone() is not None
@@ -1841,7 +1919,7 @@ def api_restaurar(lid):
     reg = db.execute("SELECT * FROM lixeira WHERE id = ? AND restaurado = 0", (lid,)).fetchone()
     if not reg:
         return erro("Registro não encontrado na lixeira", 404)
-    dados = json.loads(reg["dados"])
+    dados = json_sem_infinito(reg["dados"])
     restauradas, puladas, mapa = restaurar_snapshot(db, dados)
     if not restauradas:
         db.rollback()
@@ -2013,6 +2091,10 @@ def api_exportar():
             c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         for ln in linhas:
             ws.append(ln)
+        for linha in ws.iter_rows(min_row=2):
+            for c in linha:
+                if c.data_type == "f":  # texto que começa com "=" é dado, não fórmula
+                    c.data_type = "s"
         for col, fmt in formatos.items():
             for cell in ws[get_column_letter(col)][1:]:
                 cell.number_format = fmt
@@ -2384,7 +2466,10 @@ def api_importar():
     conteudo = arq.read()
     if len(conteudo) > 4 * 1024 * 1024:
         return erro("Planilha grande demais (máximo 4 MB)")
-    empenhos, erros, avisos = ler_planilha(conteudo, parse_money)
+    try:
+        empenhos, erros, avisos = ler_planilha(conteudo, parse_money)
+    except ValorInvalido as e:
+        empenhos, erros, avisos = [], [str(e)], []
     db = get_db()
     existentes = {normalizar_ne_db(r["ne"]): r["ne"] for r in db.execute("SELECT ne FROM empenhos").fetchall()}
     for e in empenhos:
@@ -2563,7 +2648,7 @@ def api_gravar_ne_pdf():
 def _num_ou_none(v):
     if v is None or str(v).strip() == "":
         return None
-    return parse_money(v) if isinstance(v, str) else float(v)
+    return parse_money(v)
 
 
 # ============================================================================
@@ -2846,8 +2931,11 @@ def api_relatorio_periodo():
 # ============================================================================
 # BACKUP — baixa tudo num arquivo .json e restaura a partir dele.
 # ============================================================================
+# O histórico (auditoria) vai no arquivo, para consulta, mas NUNCA é restaurado: senão um
+# arquivo editado apagaria ou forjaria o registro de quem fez o quê.
 TABELAS_BACKUP = ["fornecedores", "empenhos", "itens", "pedidos", "pedido_itens", "recebimentos", "pagamentos",
                   "movimentos_item", "auditoria", "lixeira"]
+TABELAS_RESTAURAR = [t for t in TABELAS_BACKUP if t != "auditoria"]
 
 
 def _colunas(db, tabela):
@@ -2873,7 +2961,8 @@ def api_backup():
 @app.route("/api/backup/restaurar", methods=["POST"])
 def api_restaurar_backup():
     """multipart: arquivo=backup .json, confirmar=RESTAURAR. Sem 'confirmar', só confere o arquivo.
-    Restaurar SUBSTITUI tudo o que está no sistema pelo conteúdo do arquivo (tudo ou nada)."""
+    Restaurar SUBSTITUI os dados do sistema pelo conteúdo do arquivo (tudo ou nada).
+    O histórico de alterações atual é mantido."""
     arq = request.files.get("arquivo")
     if not arq or not arq.filename:
         return erro("Escolha o arquivo de backup (.json)")
@@ -2881,7 +2970,7 @@ def api_restaurar_backup():
     if len(bruto) > 4 * 1024 * 1024:
         return erro("Arquivo grande demais (máximo 4 MB)")
     try:
-        pacote = json.loads(bruto.decode("utf-8"))
+        pacote = json_sem_infinito(bruto.decode("utf-8"))
         tabelas = pacote["tabelas"]
         assert pacote.get("sistema") == "aprovisionamento" and isinstance(tabelas, dict)
     except Exception:
@@ -2893,9 +2982,9 @@ def api_restaurar_backup():
         return jsonify({"ok": True, "restaurado": False, "gerado_em": pacote.get("gerado_em"), "gerado_por": pacote.get("gerado_por"),
                         "no_arquivo": resumo, "no_sistema": atual})
     try:
-        for t in reversed(TABELAS_BACKUP):
+        for t in reversed(TABELAS_RESTAURAR):
             db.execute(f"DELETE FROM {t}")
-        for t in TABELAS_BACKUP:
+        for t in TABELAS_RESTAURAR:
             cols_ok = set(_colunas(db, t))
             for linha in tabelas.get(t) or []:
                 cols = [c for c in linha if c in cols_ok]
@@ -2903,11 +2992,14 @@ def api_restaurar_backup():
                     continue
                 db.execute(f"INSERT INTO {t} ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
                            tuple(linha[c] for c in cols))
-            if USE_POSTGRES:  # o próximo id continua depois do maior restaurado
-                db.execute(f"SELECT setval(pg_get_serial_sequence('{t}', 'id'), COALESCE((SELECT MAX(id) FROM {t}), 1))")
+            if USE_POSTGRES:
+                # O próximo id vem depois do maior restaurado e nunca volta atrás: o histórico
+                # mantido cita ids antigos, que não podem ser reaproveitados por outro empenho.
+                seq = f"pg_get_serial_sequence('{t}', 'id')"
+                db.execute(f"SELECT setval({seq}, GREATEST(COALESCE((SELECT MAX(id) FROM {t}), 1), nextval({seq})))")
         registrar(db, "RESTAURAR", "backup", None, None,
                   f"Backup de {data_br(pacote.get('gerado_em')) or '?'} restaurado: {resumo['empenhos']} empenho(s), "
-                  f"{resumo['itens']} item(ns), {resumo['pedidos']} pedido(s) — substituiu o que havia no sistema")
+                  f"{resumo['itens']} item(ns), {resumo['pedidos']} pedido(s) — substituiu os dados do sistema (histórico mantido)")
         db.commit()
     except Exception:
         db.rollback()

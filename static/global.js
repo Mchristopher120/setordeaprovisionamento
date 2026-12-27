@@ -136,7 +136,7 @@
     el('relBaixarMes').addEventListener('click', (e) => baixar(`/api/relatorios/periodo.pdf?tipo=mes&ref=${el('relMes').value}`, e.currentTarget));
 
     // ------------------------------------------------------------------ backup
-    const ROT = { empenhos: 'Empenhos', itens: 'Itens', pedidos: 'Pedidos', recebimentos: 'Linhas de NF', fornecedores: 'Fornecedores', auditoria: 'Registros do histórico' };
+    const ROT = { empenhos: 'Empenhos', itens: 'Itens', pedidos: 'Pedidos', recebimentos: 'Linhas de NF', fornecedores: 'Fornecedores' };
     let arquivoBk = null;
     function abrirBackup() {
         abrir('modalBackup');
@@ -166,8 +166,8 @@
                 ${Object.keys(ROT).map(k => `<tr><td>${ROT[k]}</td><td><strong>${fmtNum(d.no_arquivo[k] || 0)}</strong></td><td>${fmtNum(d.no_sistema[k] || 0)}</td></tr>`).join('')}
                 </tbody></table>
             </div>
-            <div class="import-msg aviso">${ico('alert-triangle')}<div><strong>Backup feito em ${escapeHTML(quando)}${d.gerado_por ? ` por ${escapeHTML(d.gerado_por)}` : ''}.</strong>
-                Ao restaurar, o que foi lançado depois dessa data se perde. Antes, baixe um backup do estado atual.</div></div>
+            <div class="import-msg aviso">${ico('alert-triangle')}<div><strong>Backup feito em ${quando}${d.gerado_por ? ` por ${escapeHTML(d.gerado_por)}` : ''}.</strong>
+                Ao restaurar, o que foi lançado depois dessa data se perde (o histórico de alterações é mantido). Antes, baixe um backup do estado atual.</div></div>
             <label for="bkConfirma">Para confirmar, digite <strong>RESTAURAR</strong></label>
             <div class="bk-confirma"><input type="text" id="bkConfirma" autocomplete="off" placeholder="RESTAURAR">
                 <button type="button" class="btn btn-danger" id="bkRestaurar" disabled>${ico('restore')} Restaurar este backup</button></div>`;

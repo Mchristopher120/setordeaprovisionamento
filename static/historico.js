@@ -62,12 +62,12 @@ function renderHist() {
         <section class="lt-dia">
             <h4 class="lt-data">${rotuloDia(dia)} <span class="count-badge">${regs.length}</span></h4>
             <ol class="lt-lista">${regs.map(h => {
-                const [icone, rot, cls] = ACAO_ROTULO[h.acao] || ['history', h.acao, 'neutro'];
+                const [icone, rot, cls] = ACAO_ROTULO[h.acao] || ['history', escapeHTML(h.acao), 'neutro'];
                 return `<li class="lt-item">
                     <span class="lt-ico ${cls}" title="${rot}">${ico(icone)}</span>
                     <div class="lt-corpo">
                         <p class="lt-desc">${escapeHTML(h.descricao)}</p>
-                        <p class="lt-meta"><span class="lt-acao">${rot}</span><span>${(h.quando || '').slice(11, 16)}</span><span>${escapeHTML(h.usuario)}</span>${h.ne
+                        <p class="lt-meta"><span class="lt-acao">${rot}</span><span>${escapeHTML((h.quando || '').slice(11, 16))}</span><span>${escapeHTML(h.usuario)}</span>${h.ne
                             ? `<a href="/empenhos?id=${h.empenho_id}">${escapeHTML(h.ne)}</a>` : ''}</p>
                     </div>
                 </li>`;
